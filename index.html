@@ -191,9 +191,14 @@ function setConn(){
 $('#lgo').onclick = () => {
   if(lockLeft() > 0) return lockUI();
   attempting = true;
-  localStorage.host = $('#lh').value.trim().replace(/^wss?:\/\//,'').replace(/[:\/].*$/,'');
-  localStorage.port = $('#lport').value.trim() || '8084';
-  const p = $('#lpath').value.trim() || '/mqtt'; localStorage.path = p.startsWith('/') ? p : '/' + p;
+  let hv = $('#lh').value.trim(), port = $('#lport').value.trim(), p = $('#lpath').value.trim();
+  try {                                   // accepts a bare host or a pasted address with any scheme, port or path
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(hv) ? hv : 'wss://' + hv);
+    hv = u.hostname; if(!port && u.port) port = u.port; if(!p && u.pathname.length > 1) p = u.pathname;
+  } catch(e) { hv = hv.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/[:\/].*$/, ''); }
+  localStorage.host = hv;
+  localStorage.port = port || '8084';
+  p = p || '/mqtt'; localStorage.path = p.startsWith('/') ? p : '/' + p;
   localStorage.user = $('#lu').value.trim(); localStorage.pass = $('#lp').value; connect();
 };
 
