@@ -109,6 +109,7 @@ summary{cursor:pointer;font-weight:600}
     <input id="lu" placeholder="Username" autocapitalize="off">
     <input id="lp" type="password" placeholder="Password">
     <button id="lgo" class="save">Connect</button>
+    <p id="lerr" class="hint" role="alert" style="color:var(--hot);font-weight:600;margin:0"></p>
     <p class="hint">Stored only in this browser.</p>
   </div>
 </div>
@@ -127,20 +128,52 @@ const dirty = k => !k.sv || k.sv.s !== k.s || k.sv.d !== k.d || k.sv.days !== k.
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2500)}
 function send(topic, obj){ if(c && c.connected) c.publish(T+topic, JSON.stringify(obj)); else toast('Not connected'); }
 
+/* ---------- login attempts: 3 failures lock the login form for 1 minute ---------- */
+let attempting = false;
+const MAX_FAILS = 3, LOCK_SEC = 60;
+const forgetLogin = () => ['host','port','path','user','pass'].forEach(k => localStorage.removeItem(k));
+const lockLeft = () => Math.max(0, Math.ceil(((+localStorage.lockUntil || 0) - Date.now()) / 1000));
+function lockUI(){
+  const n = lockLeft();
+  $('#lgo').disabled = n > 0;
+  clearTimeout(lockUI.t);
+  if(n > 0){ $('#lerr').textContent = `Too many failed attempts. Try again in ${n} s.`; lockUI.t = setTimeout(lockUI, 1000); }
+  else if(lockUI.was) $('#lerr').textContent = '';
+  lockUI.was = n > 0;
+}
+function showLogin(msg){ $('#login').hidden = false; $('#lerr').textContent = msg || ''; lockUI(); }
+function loginFailed(msg){
+  if(c) c.end(true);
+  attempting = false; forgetLogin();
+  const f = (+localStorage.fails || 0) + 1;
+  if(f >= MAX_FAILS){ localStorage.fails = 0; localStorage.lockUntil = Date.now() + LOCK_SEC * 1000; showLogin(msg); }
+  else { localStorage.fails = f; showLogin(`${msg} Attempt ${f} of ${MAX_FAILS}.`); }
+}
+
 /* ---------- connection ---------- */
 function connect(){
   const h = localStorage.host;
-  if(!h){ $('#login').hidden = false; return; }
+  if(!h){ showLogin(); return; }
   $('#login').hidden = true;
   if(typeof mqtt === 'undefined'){ $('#conn').textContent = 'Could not load the MQTT library. Open this page from a web address with internet access.'; return; }
   const port = localStorage.port || 8084, path = localStorage.path || '/mqtt';
   tryUrl = `wss://${h}:${port}${path}`;
   c = mqtt.connect(tryUrl, {username: localStorage.user, password: localStorage.pass,
       clientId: 'web-' + Math.random().toString(16).slice(2,8), reconnectPeriod: 4000});
-  c.on('connect', () => { stuck = false; c.subscribe([T+'state', T+'status', T+'schedule', T+'config']); setConn(); });
+  c.on('connect', () => { stuck = false; attempting = false; localStorage.removeItem('fails'); localStorage.removeItem('lockUntil'); c.subscribe([T+'state', T+'status', T+'schedule', T+'config']); setConn(); });
   c.on('close', setConn);
-  setTimeout(() => { if(!c.connected){ stuck = true; setConn(); } }, 12000);
-  c.on('error', e => { toast(e.message); if(/auth|password/i.test(e.message)){ c.end(); localStorage.clear(); $('#login').hidden = false; } });
+  const mine = c;
+  setTimeout(() => {
+    if(c !== mine || c.connected) return;
+    if(attempting) loginFailed('Could not reach the broker. Check the host and port.');
+    else { stuck = true; setConn(); }
+  }, 12000);
+  c.on('error', e => {
+    toast(e.message);
+    if(!/auth|password/i.test(e.message)) return;
+    if(attempting) loginFailed('Wrong username or password.');
+    else { c.end(true); forgetLogin(); showLogin('Login rejected. Please enter your details again.'); }
+  });
   c.on('message', (t, m) => {
     const s = m.toString();
     if(t === T+'status'){ online = s === 'online'; setConn(); }
@@ -156,6 +189,8 @@ function setConn(){
   renderState();
 }
 $('#lgo').onclick = () => {
+  if(lockLeft() > 0) return lockUI();
+  attempting = true;
   localStorage.host = $('#lh').value.trim().replace(/^wss?:\/\//,'').replace(/[:\/].*$/,'');
   localStorage.port = $('#lport').value.trim() || '8084';
   const p = $('#lpath').value.trim() || '/mqtt'; localStorage.path = p.startsWith('/') ? p : '/' + p;
@@ -275,7 +310,7 @@ $('#saveCfg').onclick = () => {
   send('config/set', o); toast('Settings sent');
 };
 
-$('#out').onclick = () => { localStorage.clear(); location.reload(); };
+$('#out').onclick = () => { forgetLogin(); location.reload(); };
 renderSched(); fillSettings(); connect();
 </script>
 </body>
